@@ -900,6 +900,66 @@ class TestTelegramClaudeAuth:
         assert update.callback_query.message.edit_text.call_args.kwargs.get("reply_markup") is None
 
     @pytest.mark.asyncio
+    @patch("services.ingestion.channels.telegram.listener._start_claude_auth")
+    async def test_begin_closes_existing_pending(self, mock_start):
+        old, new = MagicMock(), MagicMock()
+        listener._pending_claude_auth["12345"] = {"child": old, "created_at": time.time()}
+        mock_start.return_value = (new, "https://claude.ai/x")
+
+        await listener._begin_claude_auth(MagicMock(reply_text=AsyncMock()), "12345")
+
+        old.close.assert_called_once_with(force=True)
+        assert listener._pending_claude_auth["12345"]["child"] is new
+
+    @pytest.mark.asyncio
+    @patch("services.ingestion.channels.telegram.listener._start_claude_auth")
+    async def test_begin_closes_entry_registered_during_start(self, mock_start):
+        raced, new = MagicMock(), MagicMock()
+
+        def start():
+            listener._pending_claude_auth["12345"] = {"child": raced, "created_at": time.time()}
+            return new, "https://claude.ai/x"
+
+        mock_start.side_effect = start
+
+        await listener._begin_claude_auth(MagicMock(reply_text=AsyncMock()), "12345")
+
+        raced.close.assert_called_once_with(force=True)
+        assert listener._pending_claude_auth["12345"]["child"] is new
+
+    @pytest.mark.asyncio
+    @patch("services.ingestion.channels.telegram.listener.config")
+    @patch("services.ingestion.channels.telegram.listener._start_claude_auth")
+    async def test_reauth_button_starts_login_when_edit_fails(self, mock_start, mock_config):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        mock_start.return_value = (MagicMock(), "https://claude.ai/x")
+        update = MagicMock()
+        update.callback_query.data = "claude:reauth"
+        update.callback_query.from_user.id = 12345
+        update.callback_query.answer = AsyncMock()
+        update.callback_query.message.edit_text = AsyncMock(side_effect=BadRequest("message is not modified"))
+        update.callback_query.message.reply_text = AsyncMock()
+
+        await handle_callback_query(update, None, MagicMock(spec=SessionManager))
+
+        assert "12345" in listener._pending_claude_auth
+
+    @pytest.mark.asyncio
+    @patch("services.ingestion.channels.telegram.listener.config")
+    async def test_reauth_button_without_message_alerts(self, mock_config):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        update = MagicMock()
+        update.callback_query.data = "claude:reauth"
+        update.callback_query.from_user.id = 12345
+        update.callback_query.message = None
+        update.callback_query.answer = AsyncMock()
+
+        await handle_callback_query(update, None, MagicMock(spec=SessionManager))
+
+        assert "/update-claude-auth" in update.callback_query.answer.call_args.args[0]
+        assert not listener._pending_claude_auth
+
+    @pytest.mark.asyncio
     @patch("services.ingestion.channels.telegram.listener.config")
     @patch("services.ingestion.channels.telegram.listener._finish_claude_auth")
     async def test_successful_login_clears_auth_gate(self, mock_finish, mock_config):

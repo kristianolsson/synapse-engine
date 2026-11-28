@@ -114,6 +114,11 @@ async def _begin_claude_auth(message, user_key: str) -> None:
     except Exception as e:
         await safe_reply_text(message, f"Failed to start Claude login:\n{e}")
         return
+    # A concurrent login may have registered while we awaited the executor;
+    # close it so the latest login wins and no child is orphaned.
+    raced = _pending_claude_auth.pop(user_key, None)
+    if raced:
+        raced["child"].close(force=True)
     _pending_claude_auth[user_key] = {"child": child, "created_at": time.time()}
     await safe_reply_text(
         message,
@@ -894,12 +899,18 @@ async def handle_callback_query(update: Update, context, session_manager: Sessio
         await _handle_etrade_activate(query)
         return
     if query.data == "claude:reauth":
+        if query.message is None:
+            await query.answer("Send /update-claude-auth to re-login.", show_alert=True)
+            return
         await query.answer("Starting Claude login...")
-        await safe_edit_text(
-            query.message,
-            "Claude login expired — starting re-auth below.",
-            reply_markup=None,
-        )
+        try:
+            await safe_edit_text(
+                query.message,
+                "Claude login expired — starting re-auth below.",
+                reply_markup=None,
+            )
+        except Exception as e:
+            logger.warning("Failed to edit re-auth alert message: %s", e)
         await _begin_claude_auth(query.message, str(user.id))
         return
 
