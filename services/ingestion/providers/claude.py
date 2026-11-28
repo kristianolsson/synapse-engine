@@ -6,12 +6,23 @@ import threading
 from typing import Optional, List, Dict
 
 from .. import config
+from ..core.auth_gate import AUTH_ERROR_PREFIX, is_auth_error
 from .claude_agent_settings import agent_settings_json
 from .base import AIProvider, ProviderResult, GLOBAL_PROVIDER_LOCK
 
 logger = logging.getLogger(__name__)
 
 _DENIAL_SUMMARY_MAX = 200
+
+_AUTH_TEXT_MARKERS = ("failed to authenticate",)
+
+
+def _looks_like_auth_error(text: str, data: Optional[dict] = None) -> bool:
+    """Structured field first (stable across CLI versions), text second
+    (in case the --output-format json result omits the field)."""
+    if data and data.get("error") == "authentication_failed":
+        return True
+    return any(m in (text or "").lower() for m in _AUTH_TEXT_MARKERS)
 
 
 def _summarize_denial(d: dict) -> dict:
@@ -87,6 +98,8 @@ class ClaudeProvider(AIProvider):
                     if data is None:
                         if result.returncode != 0:
                             error_msg = stderr or stdout or f"Claude CLI exited with code {result.returncode}"
+                            if _looks_like_auth_error(error_msg):
+                                error_msg = AUTH_ERROR_PREFIX + error_msg
                             logger.error("Claude CLI error (code %d): %s", result.returncode, error_msg)
                             return ProviderResult(is_error=True, requires_reply=True, text=error_msg, return_code=result.returncode, provider_name="claude")
 
@@ -123,7 +136,9 @@ class ClaudeProvider(AIProvider):
                         error_msg = response or data.get("subtype", "Unknown Claude error")
                         # Normalize Claude quota limit messages so they match
                         # the generic keyword detection ("quota") used downstream.
-                        if any(s in error_msg.lower() for s in ["hit your limit", "resets"]):
+                        if _looks_like_auth_error(error_msg, data):
+                            error_msg = AUTH_ERROR_PREFIX + error_msg
+                        elif any(s in error_msg.lower() for s in ["hit your limit", "resets"]):
                             error_msg = f"Quota limit reached: {error_msg}"
                         logger.error("Claude CLI returned API error: %s", error_msg[:200])
                         return ProviderResult(is_error=True, requires_reply=True, text=error_msg, return_code=result.returncode if result.returncode else 0, session_id=returned_session_id, stats=stats, provider_name="claude")
@@ -208,7 +223,7 @@ class ClaudeProvider(AIProvider):
             # Automatic Fallback: If we tried to --resume and it failed due to a session-specific error,
             # strip the --resume flag and try once more.
             # Do NOT drop the session for transient API errors — those should go to model fallback.
-            if session_id and res.is_error and "--resume" in " ".join(cmd):
+            if session_id and res.is_error and not is_auth_error(res.text) and "--resume" in " ".join(cmd):
                 is_transient = any(s in res.text.lower() for s in ["overloaded", "rate limit", "capacity", "529"])
                 if not is_transient:
                     logger.warning("Claude CLI failed with --resume (session issue). Retrying as a fresh session...")
@@ -222,6 +237,10 @@ class ClaudeProvider(AIProvider):
             if not res.is_error:
                 if attempt > 0 and res.requires_reply and res.text:
                     res.text = f"\u26a0\ufe0f Processed using fallback model ({current_model or 'default'}) due to capacity limits.\n\n{res.text}"
+                return res
+
+            if is_auth_error(res.text):
+                logger.error("Claude auth failed — not retrying: %s", res.text[:200])
                 return res
 
             # Log error and prepare for next retry if applicable
