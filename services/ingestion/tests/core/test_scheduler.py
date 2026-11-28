@@ -992,3 +992,25 @@ class TestAuthFailure:
         scheduler._handle_delivery_failure("Buy milk", error="telegram down")
         mock_pipe.assert_not_called()
         mock_alert.assert_called_once()
+
+    @patch.object(ReminderScheduler, "_send_telegram", side_effect=RuntimeError("telegram down"))
+    @patch.object(ReminderScheduler, "_send_email", return_value=True)
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
+    def test_alert_exception_still_emails_task(
+        self, mock_config, mock_pipe, mock_email, mock_tg, scheduler
+    ):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        auth_gate.block()
+
+        scheduler._handle_auth_failure("Run the market summary", title=None, error=AUTH_ERR)
+
+        mock_email.assert_called_once()
+        assert "Run the market summary" in mock_email.call_args.args[0]
+
+    @patch.object(ReminderScheduler, "_send_telegram", side_effect=RuntimeError("telegram down"))
+    @patch.object(ReminderScheduler, "_send_email", return_value=False)
+    def test_fallback_telegram_exception_does_not_raise_and_escapes_task(self, mock_email, mock_tg, scheduler):
+        auth_gate.block()
+        scheduler._handle_auth_failure("if a<b and c>d & e", title=None, error=AUTH_ERR)
+        assert "a&lt;b and c&gt;d &amp; e" in mock_tg.call_args_list[-1].args[0]

@@ -17,6 +17,7 @@ Dispatch behavior:
 import calendar as cal_mod
 import fcntl
 import heapq
+import html
 import json
 import logging
 import os
@@ -778,24 +779,27 @@ class ReminderScheduler:
         time-sensitive), email its full text so the user can reply to redo
         it, and send one re-auth alert per outage. No AI todo-logging: that
         would hit the same auth wall. Never raises."""
-        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-
         short = self._short_title(task, title)
         if auth_gate.claim_alert():
-            keyboard = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("🔑 Re-auth Claude", callback_data="claude:reauth")]]
-            )
-            alert = (
-                "<b>Claude login expired</b>\n\n"
-                "Scheduled tasks can't run until you re-authenticate. Each dropped task "
-                "is emailed to you — reply to that email to redo it.\n\n"
-                "Tap below (or send /update-claude-auth) to log in."
-            )
-            if not self._send_telegram(alert, reply_markup=keyboard):
-                self._alert(
-                    text="Claude login expired. Send /update-claude-auth in Telegram to re-authenticate.",
-                    subject="[Synapse Alert] Claude re-auth needed",
+            try:
+                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+                keyboard = InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("🔑 Re-auth Claude", callback_data="claude:reauth")]]
                 )
+                alert = (
+                    "<b>Claude login expired</b>\n\n"
+                    "Scheduled tasks can't run until you re-authenticate. Each dropped task "
+                    "is emailed to you — reply to that email to redo it.\n\n"
+                    "Tap below (or send /update-claude-auth) to log in."
+                )
+                if not self._send_telegram(alert, reply_markup=keyboard):
+                    self._alert(
+                        text="Claude login expired. Send /update-claude-auth in Telegram to re-authenticate.",
+                        subject="[Synapse Alert] Claude re-auth needed",
+                    )
+            except Exception:
+                logger.exception("Failed to send Claude re-auth alert")
 
         body = (
             f"This scheduled task was dropped because Claude's login expired:\n\n{task}\n\n"
@@ -806,7 +810,12 @@ class ReminderScheduler:
         if self._send_email(body, subject=f"[Synapse] Task dropped — Claude auth expired: {short}"):
             return
         logger.error("Could not email dropped task %r; alerting via Telegram", short)
-        self._send_telegram(f"<b>Task dropped — Claude auth expired, and the email failed</b>\n\n{task}")
+        try:
+            self._send_telegram(
+                f"<b>Task dropped — Claude auth expired, and the email failed</b>\n\n{html.escape(task)}"
+            )
+        except Exception:
+            logger.exception("Failed to send dropped-task fallback to Telegram")
 
     def _handle_delivery_failure(self, task: str, error: str = "", title: Optional[str] = None, saved_path: str = "", log_todo: bool = True) -> None:
         """Alert the user and ask AI to log the failed reminder to master_todos.
