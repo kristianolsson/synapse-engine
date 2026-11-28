@@ -8,6 +8,7 @@ import pytest
 from telegram.error import BadRequest
 
 from services.ingestion import config
+from services.ingestion.core import auth_gate
 from services.ingestion.core.rate_limiter import RateLimiter
 from services.ingestion.core.session_manager import SessionManager
 from services.ingestion.channels.telegram import listener
@@ -871,9 +872,60 @@ class TestTelegramUpdateCli:
 class TestTelegramClaudeAuth:
     def setup_method(self):
         listener._pending_claude_auth.clear()
+        auth_gate._reset_for_tests()
 
     def teardown_method(self):
         listener._pending_claude_auth.clear()
+        auth_gate._reset_for_tests()
+
+    @pytest.mark.asyncio
+    @patch("services.ingestion.channels.telegram.listener.config")
+    @patch("services.ingestion.channels.telegram.listener._start_claude_auth")
+    async def test_reauth_button_starts_login(self, mock_start, mock_config):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        mock_start.return_value = (MagicMock(), "https://claude.ai/oauth/authorize?code=abc")
+        update = MagicMock()
+        update.callback_query.data = "claude:reauth"
+        update.callback_query.from_user.id = 12345
+        update.callback_query.answer = AsyncMock()
+        update.callback_query.message.edit_text = AsyncMock()
+        update.callback_query.message.reply_text = AsyncMock()
+
+        await handle_callback_query(update, None, MagicMock(spec=SessionManager))
+
+        assert "12345" in listener._pending_claude_auth
+        replies = [c.args[0] for c in update.callback_query.message.reply_text.call_args_list]
+        assert any("https://claude.ai/oauth/authorize?code=abc" in r for r in replies)
+        # Button removed so it can't be double-tapped.
+        assert update.callback_query.message.edit_text.call_args.kwargs.get("reply_markup") is None
+
+    @pytest.mark.asyncio
+    @patch("services.ingestion.channels.telegram.listener.config")
+    @patch("services.ingestion.channels.telegram.listener._finish_claude_auth")
+    async def test_successful_login_clears_auth_gate(self, mock_finish, mock_config):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        mock_finish.return_value = (True, "Login successful")
+        auth_gate.block()
+        listener._pending_claude_auth["12345"] = {"child": MagicMock(), "created_at": time.time()}
+        update = _make_update(text="the-code")
+
+        await handle_message(update, None, RateLimiter(10, 60), MagicMock(spec=SessionManager))
+
+        assert not auth_gate.is_blocked()
+
+    @pytest.mark.asyncio
+    @patch("services.ingestion.channels.telegram.listener.config")
+    @patch("services.ingestion.channels.telegram.listener._finish_claude_auth")
+    async def test_failed_login_keeps_gate(self, mock_finish, mock_config):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        mock_finish.return_value = (False, "invalid code")
+        auth_gate.block()
+        listener._pending_claude_auth["12345"] = {"child": MagicMock(), "created_at": time.time()}
+        update = _make_update(text="bad-code")
+
+        await handle_message(update, None, RateLimiter(10, 60), MagicMock(spec=SessionManager))
+
+        assert auth_gate.is_blocked()
 
     @pytest.mark.asyncio
     @patch("services.ingestion.channels.telegram.listener.config")

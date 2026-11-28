@@ -30,7 +30,7 @@ from telegram.ext import (
 
 from ... import config
 from ...config import get_next_provider
-from ...core import form_state
+from ...core import auth_gate, form_state
 from ...core.pipe import IncomingMessage, sync_and_build_prompt, pipe_to_provider
 from ...core.rate_limiter import RateLimiter
 from ...core.session_manager import SessionManager, UserSession
@@ -97,6 +97,29 @@ def _finish_claude_auth(child: pexpect.spawn, code: str) -> tuple[bool, str]:
     output = _strip_ansi((child.before or "") + (child.after if isinstance(child.after, str) else "")).strip()
     child.close(force=True)
     return idx == 0, output
+
+
+async def _begin_claude_auth(message, user_key: str) -> None:
+    """Start `claude auth login` and reply with the OAuth URL. Shared by the
+    /update-claude-auth command and the scheduler's re-auth button. Kills
+    any older pending login for this user first, so re-tapping or re-running
+    always gives a fresh, working URL."""
+    old = _pending_claude_auth.pop(user_key, None)
+    if old:
+        old["child"].close(force=True)
+    await safe_reply_text(message, "Starting Claude login...")
+    loop = asyncio.get_running_loop()
+    try:
+        child, url = await loop.run_in_executor(None, _start_claude_auth)
+    except Exception as e:
+        await safe_reply_text(message, f"Failed to start Claude login:\n{e}")
+        return
+    _pending_claude_auth[user_key] = {"child": child, "created_at": time.time()}
+    await safe_reply_text(
+        message,
+        "Open this URL, sign in, and reply here with the code it gives you "
+        f"(expires in {CLAUDE_AUTH_TIMEOUT_SECONDS // 60} min):\n{url}",
+    )
 
 
 # ── Attachment Handling ─────────────────────────────────────────────
@@ -231,6 +254,7 @@ async def handle_message(update: Update, context, rate_limiter: RateLimiter, ses
             await message.reply_text(f"Claude login failed: {e}")
             return
         if ok:
+            auth_gate.clear("Claude re-auth succeeded")
             await message.reply_text("✅ Claude login successful.")
         else:
             await message.reply_text(f"❌ Claude login failed:\n{output[-1500:]}")
@@ -419,21 +443,7 @@ async def handle_message(update: Update, context, rate_limiter: RateLimiter, ses
     # ~/.claude is bind-mounted straight to the host credentials dir, so this
     # writes credentials directly without needing SSH or a temp container.
     if stripped == "/update-claude-auth":
-        if user_key in _pending_claude_auth:
-            _pending_claude_auth[user_key]["child"].close(force=True)
-            del _pending_claude_auth[user_key]
-        await message.reply_text("Starting Claude login...")
-        loop = asyncio.get_running_loop()
-        try:
-            child, url = await loop.run_in_executor(None, _start_claude_auth)
-        except Exception as e:
-            await message.reply_text(f"Failed to start Claude login:\n{e}")
-            return
-        _pending_claude_auth[user_key] = {"child": child, "created_at": time.time()}
-        await message.reply_text(
-            "Open this URL, sign in, and reply here with the code it gives you "
-            f"(expires in {CLAUDE_AUTH_TIMEOUT_SECONDS // 60} min):\n{url}"
-        )
+        await _begin_claude_auth(message, user_key)
         return
 
     # /update-etrade-auth command — start the manual E*TRADE OAuth PIN
@@ -882,6 +892,15 @@ async def handle_callback_query(update: Update, context, session_manager: Sessio
         return
     if query.data == "etrade:activate":
         await _handle_etrade_activate(query)
+        return
+    if query.data == "claude:reauth":
+        await query.answer("Starting Claude login...")
+        await safe_edit_text(
+            query.message,
+            "Claude login expired — starting re-auth below.",
+            reply_markup=None,
+        )
+        await _begin_claude_auth(query.message, str(user.id))
         return
 
     is_done = query.data.startswith("done_")
