@@ -250,6 +250,22 @@ run twice:
    window ("last 6 hours") by the delay. After `QUOTA_MAX_DEFERRALS` it
    alerts without the AI todo-logging step. Deferral timers are in-memory:
    a restart while blocked drops them.
+5. **Claude auth expired.** `providers/claude.py` detects the CLI's
+   `authentication_failed` error (structured field, falling back to the
+   "Failed to authenticate" text), prefixes it with
+   `auth_gate.AUTH_ERROR_PREFIX`, and returns after one attempt — no model
+   fallback, no `--resume` retry. `pipe_to_provider()` feeds every result to
+   `core/auth_gate.py`: an auth error blocks the gate, any successful Claude
+   call clears it. The scheduler's `_handle_auth_failure()` drops the task
+   (no retry), emails its full text so a reply can redo it (Telegram alert
+   if that email fails; no AI todo-logging), and sends **one** Telegram alert
+   per outage with a "🔑 Re-auth Claude" button (`claude:reauth`) that starts
+   the same flow as `/update-claude-auth`. A successful login also clears the
+   gate. Scheduled tasks still make one instant, zero-token attempt each
+   while blocked, so credentials fixed any other way (SSH bootstrap) clear
+   the gate on the next run. The gate is in-memory; a restart starts unblocked.
+   While the gate is blocked, `_handle_delivery_failure()` also skips the AI
+   todo-logging step.
 
 Same function, called one layer up the stack — not a reimplementation.
 Never reimplement the gate-and-format logic itself at a new call site;
