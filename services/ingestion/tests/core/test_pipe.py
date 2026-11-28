@@ -2,6 +2,7 @@
 
 from unittest.mock import patch, MagicMock
 
+from services.ingestion.core import auth_gate
 from services.ingestion.core.pipe import (
     IncomingMessage,
     PipeResult,
@@ -105,3 +106,26 @@ class TestPipeToGeminiDelegation:
             "test prompt", session_id=None, attachments=[], model=None, auto_retry=True,
             cleanup_on_error=False, extra_env={"SYNAPSE_SESSION_KEY": "user-1"},
         )
+
+
+class TestPipeAuthGate:
+    def setup_method(self):
+        auth_gate._reset_for_tests()
+
+    def teardown_method(self):
+        auth_gate._reset_for_tests()
+
+    @patch("services.ingestion.core.pipe.get_provider")
+    def test_auth_error_blocks_gate(self, mock_get):
+        mock_get.return_value.generate_response.return_value = ProviderResult(
+            text=auth_gate.AUTH_ERROR_PREFIX + "expired", is_error=True, requires_reply=True, provider_name="claude")
+        pipe_to_provider("p")
+        assert auth_gate.is_blocked()
+
+    @patch("services.ingestion.core.pipe.get_provider")
+    def test_success_clears_gate(self, mock_get):
+        auth_gate.block()
+        mock_get.return_value.generate_response.return_value = ProviderResult(
+            text="ok", is_error=False, requires_reply=True, provider_name="claude")
+        pipe_to_provider("p")
+        assert not auth_gate.is_blocked()

@@ -8,6 +8,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import auth_gate
 from .. import config
 from ..providers import get_provider, AIProvider
 from ..providers.base import GLOBAL_PROVIDER_LOCK
@@ -126,6 +127,7 @@ def pipe_to_provider(prompt: str, session_id: Optional[str] = None, model: Optio
     # We don't support attachments in this signature yet, but Provider supports it.
     # Future work: update this signature to accept attachments.
     result = provider.generate_response(prompt, session_id=session_id, attachments=[], model=model, auto_retry=auto_retry, cleanup_on_error=cleanup_on_error, extra_env=extra_env)
+    auth_gate.observe(result.provider_name, result.is_error, result.text)
 
     return PipeResult(
         is_error=result.is_error,
