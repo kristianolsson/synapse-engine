@@ -60,3 +60,21 @@ def test_non_auth_error_still_retries(mock_run, mock_config):
     mock_run.return_value = _proc(json.dumps({"is_error": True, "result": "Overloaded", "session_id": "s1"}))
     ClaudeProvider().generate_response("hi")
     assert mock_run.call_count == 3
+
+
+@patch("services.ingestion.providers.claude.subprocess.run")
+def test_auth_error_structured_field_only(mock_run, mock_config):
+    payload = {"is_error": True, "result": "Something unrelated", "error": "authentication_failed", "session_id": "s1"}
+    mock_run.return_value = _proc(json.dumps(payload))
+    res = ClaudeProvider().generate_response("hi")
+    assert res.text.startswith(AUTH_ERROR_PREFIX)
+    assert mock_run.call_count == 1
+
+
+@patch("services.ingestion.providers.claude.subprocess.run")
+def test_quota_error_not_classified_as_auth(mock_run, mock_config):
+    payload = {"is_error": True, "result": "You've hit your limit · resets 8pm", "session_id": "s1"}
+    mock_run.return_value = _proc(json.dumps(payload))
+    res = ClaudeProvider().generate_response("hi")
+    assert res.text.startswith("Quota limit reached: ")
+    assert not res.text.startswith(AUTH_ERROR_PREFIX)

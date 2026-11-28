@@ -835,7 +835,7 @@ class ReminderScheduler:
             text=f"A scheduled task failed. The original task was:\n\n{task}\n\nError:\n{error or 'No error detail available.'}{saved_line}",
             subject="[Synapse Alert] Scheduled task failed",
         )
-        if not log_todo or auth_gate.is_blocked():
+        if not log_todo or (auth_gate.is_blocked() and config.get_ai_provider() == "claude"):
             return
         today = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
         todo = f"- [ ] Scheduled task failed ({today}): {self._short_title(task, title)}"

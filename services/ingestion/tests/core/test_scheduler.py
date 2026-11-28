@@ -987,10 +987,25 @@ class TestAuthFailure:
 
     @patch.object(ReminderScheduler, "_alert")
     @patch("services.ingestion.core.scheduler.pipe_to_provider")
-    def test_delivery_failure_skips_ai_log_while_blocked(self, mock_pipe, mock_alert, scheduler):
+    @patch("services.ingestion.core.scheduler.config")
+    def test_delivery_failure_skips_ai_log_while_blocked(self, mock_config, mock_pipe, mock_alert, scheduler):
+        mock_config.get_ai_provider.return_value = "claude"
         auth_gate.block()
         scheduler._handle_delivery_failure("Buy milk", error="telegram down")
         mock_pipe.assert_not_called()
+        mock_alert.assert_called_once()
+
+    @patch.object(ReminderScheduler, "_alert")
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
+    def test_delivery_failure_logs_via_ai_when_blocked_but_provider_not_claude(
+        self, mock_config, mock_pipe, mock_alert, scheduler
+    ):
+        mock_config.get_ai_provider.return_value = "agy"
+        mock_pipe.return_value = MagicMock(is_error=False, output="")
+        auth_gate.block()
+        scheduler._handle_delivery_failure("Buy milk", error="telegram down")
+        mock_pipe.assert_called_once()
         mock_alert.assert_called_once()
 
     @patch.object(ReminderScheduler, "_send_telegram", side_effect=RuntimeError("telegram down"))
