@@ -921,3 +921,111 @@ class TestScanAndSchedule:
         ]
         scheduler._scan_and_schedule()
         assert len(scheduler._heap) == 0
+
+
+from services.ingestion.core import auth_gate
+
+AUTH_ERR = auth_gate.AUTH_ERROR_PREFIX + "Failed to authenticate: OAuth session expired"
+
+
+class TestAuthFailure:
+    def setup_method(self):
+        auth_gate._reset_for_tests()
+
+    def teardown_method(self):
+        auth_gate._reset_for_tests()
+
+    def _auth_result(self):
+        # The real pipe_to_provider would call observe(); this mock doesn't, so block explicitly.
+        auth_gate.block()
+        return MagicMock(is_error=True, output=AUTH_ERR, requires_reply=True)
+
+    @patch.object(ReminderScheduler, "_send_telegram", return_value=[1])
+    @patch.object(ReminderScheduler, "_send_email", return_value=True)
+    @patch.object(ReminderScheduler, "_handle_delivery_failure")
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
+    def test_auth_error_emails_task_alerts_once_no_failure_log(
+        self, mock_config, mock_pipe, mock_failure, mock_email, mock_tg, scheduler
+    ):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        mock_config.get_next_provider.return_value = None
+        mock_pipe.side_effect = lambda *a, **k: self._auth_result()
+
+        scheduler._handle_work_reminder("telegram", "Run the market summary", subject_override="Market summary")
+        scheduler._handle_work_reminder("telegram", "Prioritize todos")
+
+        # One attempt per task — never skipped, so a fixed login self-heals.
+        assert mock_pipe.call_count == 2
+        mock_failure.assert_not_called()
+        # Each task emailed with its full description.
+        assert mock_email.call_count == 2
+        bodies = [c.args[0] if c.args else c.kwargs["text"] for c in mock_email.call_args_list]
+        assert "Run the market summary" in bodies[0]
+        assert "Prioritize todos" in bodies[1]
+        assert "Market summary" in mock_email.call_args_list[0].kwargs["subject"]
+        # Exactly one Telegram alert, carrying the re-auth button.
+        assert mock_tg.call_count == 1
+        markup = mock_tg.call_args.kwargs["reply_markup"]
+        assert markup.inline_keyboard[0][0].callback_data == "claude:reauth"
+
+    @patch.object(ReminderScheduler, "_send_telegram", return_value=[1])
+    @patch.object(ReminderScheduler, "_send_email", return_value=False)
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
+    def test_email_failure_falls_back_to_telegram_with_task(
+        self, mock_config, mock_pipe, mock_email, mock_tg, scheduler
+    ):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        mock_config.get_next_provider.return_value = None
+        mock_pipe.side_effect = lambda *a, **k: self._auth_result()
+
+        scheduler._handle_work_reminder("email", "Run the market summary")
+
+        texts = [c.args[0] for c in mock_tg.call_args_list]
+        assert any("Run the market summary" in t for t in texts)
+
+    @patch.object(ReminderScheduler, "_alert")
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
+    def test_delivery_failure_skips_ai_log_while_blocked(self, mock_config, mock_pipe, mock_alert, scheduler):
+        mock_config.get_ai_provider.return_value = "claude"
+        auth_gate.block()
+        scheduler._handle_delivery_failure("Buy milk", error="telegram down")
+        mock_pipe.assert_not_called()
+        mock_alert.assert_called_once()
+
+    @patch.object(ReminderScheduler, "_alert")
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
+    def test_delivery_failure_logs_via_ai_when_blocked_but_provider_not_claude(
+        self, mock_config, mock_pipe, mock_alert, scheduler
+    ):
+        mock_config.get_ai_provider.return_value = "agy"
+        mock_pipe.return_value = MagicMock(is_error=False, output="")
+        auth_gate.block()
+        scheduler._handle_delivery_failure("Buy milk", error="telegram down")
+        mock_pipe.assert_called_once()
+        mock_alert.assert_called_once()
+
+    @patch.object(ReminderScheduler, "_send_telegram", side_effect=RuntimeError("telegram down"))
+    @patch.object(ReminderScheduler, "_send_email", return_value=True)
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
+    def test_alert_exception_still_emails_task(
+        self, mock_config, mock_pipe, mock_email, mock_tg, scheduler
+    ):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        auth_gate.block()
+
+        scheduler._handle_auth_failure("Run the market summary", title=None, error=AUTH_ERR)
+
+        mock_email.assert_called_once()
+        assert "Run the market summary" in mock_email.call_args.args[0]
+
+    @patch.object(ReminderScheduler, "_send_telegram", side_effect=RuntimeError("telegram down"))
+    @patch.object(ReminderScheduler, "_send_email", return_value=False)
+    def test_fallback_telegram_exception_does_not_raise_and_escapes_task(self, mock_email, mock_tg, scheduler):
+        auth_gate.block()
+        scheduler._handle_auth_failure("if a<b and c>d & e", title=None, error=AUTH_ERR)
+        assert "a&lt;b and c&gt;d &amp; e" in mock_tg.call_args_list[-1].args[0]

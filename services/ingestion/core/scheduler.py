@@ -17,6 +17,7 @@ Dispatch behavior:
 import calendar as cal_mod
 import fcntl
 import heapq
+import html
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from .. import config
+from . import auth_gate
 from ..core.pipe import IncomingMessage, sync_and_build_prompt, pipe_to_provider
 from ..core.session_manager import SessionManager, UserSession
 from ..providers.base import GLOBAL_PROVIDER_LOCK
@@ -590,6 +592,10 @@ class ReminderScheduler:
             self._defer_for_quota(channel, task, subject_override, scheduled_for, quota_attempt, error=result.output)
             return
 
+        if result.is_error and auth_gate.is_auth_error(result.output):
+            self._handle_auth_failure(task, title=subject_override, error=result.output)
+            return
+
         if result.is_error:
             logger.error("Work reminder failed: %s", result.output)
             self._handle_delivery_failure(task, error=result.output, title=subject_override)
@@ -768,6 +774,49 @@ class ReminderScheduler:
         first_line = task.split("\n")[0].strip()
         return first_line if len(first_line) <= 60 else first_line[:57] + "..."
 
+    def _handle_auth_failure(self, task: str, title: Optional[str], error: str) -> None:
+        """Claude's OAuth login is dead. Drop the task (no retry — it may be
+        time-sensitive), email its full text so the user can reply to redo
+        it, and send one re-auth alert per outage. No AI todo-logging: that
+        would hit the same auth wall. Never raises."""
+        short = self._short_title(task, title)
+        if auth_gate.claim_alert():
+            try:
+                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+                keyboard = InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("🔑 Re-auth Claude", callback_data="claude:reauth")]]
+                )
+                alert = (
+                    "<b>Claude login expired</b>\n\n"
+                    "Scheduled tasks can't run until you re-authenticate. Each dropped task "
+                    "is emailed to you — reply to that email to redo it.\n\n"
+                    "Tap below (or send /update-claude-auth) to log in."
+                )
+                if not self._send_telegram(alert, reply_markup=keyboard):
+                    self._alert(
+                        text="Claude login expired. Send /update-claude-auth in Telegram to re-authenticate.",
+                        subject="[Synapse Alert] Claude re-auth needed",
+                    )
+            except Exception:
+                logger.exception("Failed to send Claude re-auth alert")
+
+        body = (
+            f"This scheduled task was dropped because Claude's login expired:\n\n{task}\n\n"
+            f"Error: {error}\n\n"
+            "Reply to this email to have it redone. To re-authenticate, send "
+            "/update-claude-auth in Telegram."
+        )
+        if self._send_email(body, subject=f"[Synapse] Task dropped — Claude auth expired: {short}"):
+            return
+        logger.error("Could not email dropped task %r; alerting via Telegram", short)
+        try:
+            self._send_telegram(
+                f"<b>Task dropped — Claude auth expired, and the email failed</b>\n\n{html.escape(task)}"
+            )
+        except Exception:
+            logger.exception("Failed to send dropped-task fallback to Telegram")
+
     def _handle_delivery_failure(self, task: str, error: str = "", title: Optional[str] = None, saved_path: str = "", log_todo: bool = True) -> None:
         """Alert the user and ask AI to log the failed reminder to master_todos.
 
@@ -786,7 +835,7 @@ class ReminderScheduler:
             text=f"A scheduled task failed. The original task was:\n\n{task}\n\nError:\n{error or 'No error detail available.'}{saved_line}",
             subject="[Synapse Alert] Scheduled task failed",
         )
-        if not log_todo:
+        if not log_todo or (auth_gate.is_blocked() and config.get_ai_provider() == "claude"):
             return
         today = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
         todo = f"- [ ] Scheduled task failed ({today}): {self._short_title(task, title)}"

@@ -368,7 +368,7 @@ docker compose logs --tail=100
 
 ## Token refresh
 
-**Claude:** Send `/update-claude-auth` to the bot in Telegram. It replies with an OAuth URL; open it, sign in, and reply with the code it gives you — the bot finishes the login and writes credentials straight to `$SYNAPSE_HOST_DIR/credentials/claude/` (no SSH needed). Falls back to re-running step 5 manually if the bot itself is down or unreachable.
+**Claude:** Send `/update-claude-auth` to the bot in Telegram. It replies with an OAuth URL; open it, sign in, and reply with the code it gives you — the bot finishes the login and writes credentials straight to `$SYNAPSE_HOST_DIR/credentials/claude/` (no SSH needed). Falls back to re-running step 5 manually if the bot itself is down or unreachable. When the login expires, Synapse sends a Telegram alert with a "🔑 Re-auth Claude" button that starts this same flow, and emails each scheduled task it had to drop.
 
 **Gemini:** Re-auth locally, re-run scp from step 6, then send `/update` via
 Telegram — it restarts the bot even when there's no new code to pull, so it
