@@ -14,7 +14,6 @@ import secrets
 import signal
 import subprocess
 import time
-from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -37,6 +36,7 @@ from ...core.session_manager import SessionManager, UserSession
 from ...providers import PROVIDER_REGISTRY, user_visible_provider_names
 from ...utils.stats_formatter import append_stats_telegram
 from ...utils.html_utils import sanitize_telegram_html
+from ...utils.staging import stage_path
 from ...utils.task_formatter import recover_task_from_callback
 from ...utils.form_formatter import render_form_display
 from ...tools.stocks import etrade_pin_auth
@@ -132,7 +132,7 @@ async def _begin_claude_auth(message, user_key: str) -> None:
 
 async def download_attachment(file_obj, filename_hint: str, bot) -> Optional[str]:
     """
-    Download a Telegram file to the vault's assets/ingestion/ folder.
+    Download a Telegram file to the vault's gitignored .ingest/ staging folder.
     Returns the absolute file path, or None if the file exceeds the size cap.
     """
     if file_obj.file_size and file_obj.file_size > MAX_FILE_BYTES:
@@ -144,21 +144,8 @@ async def download_attachment(file_obj, filename_hint: str, bot) -> Optional[str
         )
         return None
 
-    assets_dir = os.path.join(config.VAULT_PATH, "assets", "ingestion")
-    os.makedirs(assets_dir, exist_ok=True)
-    today = date.today().isoformat()
-
-    # Sanitize filename
-    safe_name = re.sub(r"[^\w.\-]", "_", filename_hint)
-    stem, ext = os.path.splitext(safe_name)
-    filename = f"{today}_{stem}{ext}"
-
-    filepath = os.path.join(assets_dir, filename)
-    counter = 1
-    while os.path.exists(filepath):
-        filename = f"{today}_{stem}_{counter}{ext}"
-        filepath = os.path.join(assets_dir, filename)
-        counter += 1
+    filepath = str(stage_path(config.VAULT_PATH, filename_hint))
+    filename = os.path.basename(filepath)
 
     tg_file = await bot.get_file(file_obj.file_id)
     await tg_file.download_to_drive(filepath)

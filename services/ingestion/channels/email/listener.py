@@ -10,7 +10,6 @@ import email.policy
 import logging
 import os
 import re
-from datetime import date
 from typing import Optional
 import time
 from email.message import EmailMessage
@@ -20,6 +19,7 @@ from imapclient import IMAPClient
 from ... import config
 from ...core.pipe import IncomingMessage, sync_and_build_prompt, pipe_to_provider
 from ...core.rate_limiter import RateLimiter
+from ...utils.staging import stage_path
 from ...tools.stocks import etrade_pin_auth
 from ...core.session_manager import SessionManager, UserSession
 from ...providers import PROVIDER_REGISTRY, user_visible_provider_names
@@ -73,16 +73,12 @@ _ATTACHMENT_TYPES = (
 def extract_attachments(msg: EmailMessage) -> list[str]:
     """
     Extract image and PDF attachments from an email.
-    Saves them to the vault's assets/ingestion/ folder and returns
+    Stages them in the vault's gitignored .ingest/ folder and returns
     a list of absolute file paths.
     """
     paths = []
     if not msg.is_multipart():
         return paths
-
-    assets_dir = os.path.join(config.VAULT_PATH, "assets", "ingestion")
-    os.makedirs(assets_dir, exist_ok=True)
-    today = date.today().isoformat()
 
     for part in msg.walk():
         content_type = part.get_content_type()
@@ -92,18 +88,8 @@ def extract_attachments(msg: EmailMessage) -> list[str]:
         payload = part.get_payload(decode=True)
         if payload:
             raw_name = part.get_filename() or f"attachment_{len(paths)}"
-            raw_name = re.sub(r"[^\w.\-]", "_", raw_name)
-            stem, ext = os.path.splitext(raw_name)
-            filename = f"{today}_{stem}{ext}"
-
-            # Handle name conflicts with _1, _2, etc.
-            filepath = os.path.join(assets_dir, filename)
-            counter = 1
-            while os.path.exists(filepath):
-                filename = f"{today}_{stem}_{counter}{ext}"
-                filepath = os.path.join(assets_dir, filename)
-                counter += 1
-
+            filepath = str(stage_path(config.VAULT_PATH, raw_name))
+            filename = os.path.basename(filepath)
             with open(filepath, "wb") as f:
                 f.write(payload)
             paths.append(filepath)

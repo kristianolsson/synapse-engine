@@ -30,7 +30,6 @@ import html
 import os
 import re
 import sys
-from datetime import date
 from email.mime.text import MIMEText
 from html.parser import HTMLParser
 from io import StringIO
@@ -43,6 +42,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 from services.ingestion.config import CALENDAR_CREDENTIALS_PATH, CALENDAR_TOKEN_PATH
+from services.ingestion.utils.staging import stage_path
 
 SCOPES = [
     "https://www.googleapis.com/auth/calendar",
@@ -276,25 +276,9 @@ def _format_size(size_bytes: int) -> str:
     return f"{size_bytes / (1024 * 1024):.1f} MB"
 
 
-def _sanitize_filename(name: str) -> str:
-    return re.sub(r"[^\w.\-]", "_", name)
-
-
 def _save_attachment(data: bytes, filename: str) -> Path:
-    """Save attachment bytes to assets/ingestion/ following the existing naming pattern."""
-    assets_dir = VAULT_PATH / "assets" / "ingestion"
-    assets_dir.mkdir(parents=True, exist_ok=True)
-
-    today = date.today().isoformat()
-    stem = Path(_sanitize_filename(filename)).stem
-    ext = Path(_sanitize_filename(filename)).suffix
-    out_path = assets_dir / f"{today}_{stem}{ext}"
-
-    counter = 1
-    while out_path.exists():
-        out_path = assets_dir / f"{today}_{stem}_{counter}{ext}"
-        counter += 1
-
+    """Stage attachment bytes in the vault's gitignored .ingest/ folder (swept after 24h)."""
+    out_path = stage_path(VAULT_PATH, filename)
     out_path.write_bytes(data)
     return out_path
 
@@ -543,7 +527,10 @@ def cmd_get_attachment(service, message_id: str, attachment_id: str, filename: s
     ).execute()
     data = base64.urlsafe_b64decode(result["data"] + "==")
     saved = _save_attachment(data, filename)
-    return f"Attachment saved to: {saved}"
+    return (
+        f"Attachment staged at: {saved}\n"
+        "(temporary, gitignored, deleted after 24h; to keep it, move it into assets/<area>/ and link it from a note)"
+    )
 
 
 def cmd_archive_thread(service, thread_id: str) -> str:
@@ -615,7 +602,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     p = sub.add_parser("read-draft", help="Read the full content of a draft")
     p.add_argument("draft_id", help="Draft ID (from list-drafts output)")
 
-    p = sub.add_parser("get-attachment", help="Download an attachment to assets/ingestion/ in the vault")
+    p = sub.add_parser("get-attachment", help="Download an attachment to the vault's temporary .ingest/ staging folder")
     p.add_argument("message_id", help="Message ID (from read-thread attachment info)")
     p.add_argument("attachment_id", help="Attachment ID (from read-thread attachment info)")
     p.add_argument("--filename", required=True, help="Original filename (used for naming the saved file)")

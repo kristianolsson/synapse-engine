@@ -21,7 +21,7 @@ routing them to the configured AI provider for autonomous processing of the
 ## How It Works
 
 1. **Listen** — Monitors incoming messages via IMAP IDLE (Email) and long-polling (Telegram), plus a built-in scheduler that fires recurring and one-shot reminders.
-2. **Standardize** — Wraps content in a YAML metadata block (`Type`, `Sender`, `Context`, `Current Time`, `Notify` for scheduled work, and Vault git-sync status).
+2. **Standardize** — Wraps content in a YAML metadata block (`Type`, `Sender`, `Context`, `Current Time`, `Notify` for scheduled work, and Vault git-sync status). Attachments are staged in the vault's gitignored `.ingest/` folder (deleted after 24h); the agent moves the ones worth keeping into `assets/`.
 3. **Dispatch** — Sends the formatted prompt to the configured AI provider.
 4. **Respond**
    - **Email:** Silent on success. Replies only on error or clarification.
@@ -327,6 +327,8 @@ be detected and the offer skipped), or decline the template prompt and give
 `./synapse.sh setup` your vault's git URL instead — QNAP has no host git, so it
 clones it for you inside the same throwaway container it uses for the
 template, as-is (history and remote intact, no detach).
+
+The vault's `.gitignore` must list `.ingest/` (the attachment staging folder); the synapse-vault template already does.
 
 ## Development
 

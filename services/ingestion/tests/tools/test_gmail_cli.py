@@ -168,3 +168,21 @@ class TestReadThreadRendersHtmlBody:
         result = gmail_cli.cmd_read_thread(service, "thread123")
         assert "(no text content)" not in result
         assert "Din köavgift är 250 kr" in result
+
+
+def test_get_attachment_stages_in_ingest(tmp_path, monkeypatch):
+    import base64
+    from unittest.mock import MagicMock
+    from services.ingestion.tools import gmail_cli
+
+    monkeypatch.setattr(gmail_cli, "VAULT_PATH", tmp_path)
+    service = MagicMock()
+    service.users().messages().attachments().get().execute.return_value = {
+        "data": base64.urlsafe_b64encode(b"hello").decode()
+    }
+    out = gmail_cli.cmd_get_attachment(service, "m1", "a1", "flyer.jpg")
+
+    staged = list((tmp_path / ".ingest").iterdir())
+    assert len(staged) == 1 and staged[0].read_bytes() == b"hello"
+    assert str(staged[0]) in out
+    assert not (tmp_path / "assets").exists()

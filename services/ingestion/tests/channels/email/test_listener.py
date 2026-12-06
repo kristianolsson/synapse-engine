@@ -114,6 +114,7 @@ class TestExtractAttachments:
         attachments = extract_attachments(parsed)
         assert len(attachments) == 1
         assert "test.png" in attachments[0]
+        assert "/.ingest/" in attachments[0]
 
     @patch("services.ingestion.channels.email.listener.config")
     def test_with_pdf_attachment(self, mock_config, tmp_path):
@@ -132,6 +133,7 @@ class TestExtractAttachments:
         attachments = extract_attachments(parsed)
         assert len(attachments) == 1
         assert "report.pdf" in attachments[0]
+        assert "/.ingest/" in attachments[0]
 
 
 # ── process_email tests ─────────────────────────────────────────────

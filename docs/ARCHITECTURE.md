@@ -23,6 +23,16 @@ ignore. `pipe_to_provider()` resolves
 the configured provider via `providers.get_provider()`, invokes its
 `generate_response()`, and normalizes the result.
 
+**Attachments are staged, not committed.** Email/Telegram attachments and
+`gmail get-attachment` downloads all go through `utils/staging.py`, which
+writes them to the vault's gitignored `.ingest/` folder (date-prefixed,
+`_1`/`_2` on collisions) and lists their absolute paths in the prompt. Each
+staging call first deletes staged files older than 24h, so no cleanup job is
+needed. The agent keeps a file only by moving it into `assets/<area>/` and
+linking it from a note (vault `CLAUDE.md`'s Attachments rule); anything left
+in `.ingest/` simply expires. A stale path (e.g. a Telegram quota retry
+tapped more than 24h later) points at a deleted file.
+
 **This envelope is not optional.** A prompt built as a bare string instead of
 `sync_and_build_prompt(IncomingMessage(...))` arrives at the AI provider looking like an
 unattributed instruction injected mid-conversation — and gets treated as a

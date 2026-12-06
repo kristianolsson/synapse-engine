@@ -511,6 +511,7 @@ class TestTelegramAttachments:
 
         assert result is not None
         assert "photo.jpg" in result
+        assert "/.ingest/" in result
         tg_file.download_to_drive.assert_called_once()
 
     @pytest.mark.asyncio
