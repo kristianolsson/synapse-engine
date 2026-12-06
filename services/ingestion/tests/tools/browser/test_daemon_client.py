@@ -1,6 +1,7 @@
 """Daemon + client integration: auto-start, reuse, stop, start options."""
 
 import concurrent.futures
+import time
 
 import pytest
 
@@ -108,3 +109,22 @@ def test_large_request_is_accepted(rt):
     js = "'" + "x" * 100_000 + "'.length"  # > asyncio's default 64 KiB line limit
     resp = client.request("s1", {"cmd": "eval", "js": js})
     assert resp["body"] == "100000"
+
+
+def test_daemon_that_outlives_client_start_timeout_keeps_serving(rt, monkeypatch):
+    # The client gives up before Firefox is up; the daemon must not die when it
+    # later reports ready to a closed pipe, so the next command reuses it.
+    monkeypatch.setenv("SYNAPSE_BROWSER_START_TIMEOUT_S", "0.01")
+    with pytest.raises(BrowserError) as e:
+        client.request("late", {"cmd": "snapshot"})
+    assert e.value.code == "daemon_start_failed"
+    monkeypatch.delenv("SYNAPSE_BROWSER_START_TIMEOUT_S")
+    paths = runtime.session_paths("late")
+    end = time.monotonic() + 10
+    while not runtime.is_locked(paths.lock) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert client._wait_ready(paths, 30)
+    pid = runtime.read_info(runtime.session_paths("late"))["daemon_pid"]
+    assert client.request("late", {"cmd": "snapshot"}, autostart=False)["ok"]
+    assert runtime.read_info(runtime.session_paths("late"))["daemon_pid"] == pid
+    assert _daemon_count("late") == 1

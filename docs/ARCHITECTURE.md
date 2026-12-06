@@ -434,7 +434,9 @@ tabs, and cookies survive between CLI calls. Commands run one at a time;
   alone. Startup sweeps stale state (orphaned Firefox process group, stale
   socket, Firefox profile locks). One idempotent `shutdown()` serves `stop`,
   idle (10 min), max lifetime (60 min), memory guard (1.5 GB RSS), signals,
-  and browser exit. All limits are `SYNAPSE_BROWSER_*` env vars
+  and browser exit. A client waits up to 30s for a spawned daemon to report
+  ready; if it gives up first, the daemon still finishes starting and serves
+  the next command. All limits are `SYNAPSE_BROWSER_*` env vars
   (`tools/browser/protocol.py`). `browser gc` sweeps stale sessions but keeps
   each session dir's `daemon.lock`: deleting a held lock file could let two
   daemons start.

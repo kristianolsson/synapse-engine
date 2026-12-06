@@ -47,7 +47,7 @@ def watchdog_s() -> float:
 
 
 def start_timeout_s() -> float:
-    return _env_float("SYNAPSE_BROWSER_START_TIMEOUT_S", 15.0)
+    return _env_float("SYNAPSE_BROWSER_START_TIMEOUT_S", 30.0)
 
 
 def client_slack_s() -> float:

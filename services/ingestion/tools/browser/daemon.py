@@ -176,6 +176,9 @@ class _Ready:
             return
         try:
             os.write(self.fd, json.dumps(msg).encode() + b"\n")
+        except BrokenPipeError:
+            # The client stopped waiting (start timeout) — keep serving so its next command reuses us.
+            logger.warning("spawning client gave up before startup finished; result: %s", msg)
         finally:
             os.close(self.fd)
             self.fd = None
