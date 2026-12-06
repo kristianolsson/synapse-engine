@@ -28,6 +28,10 @@ class IncomingMessage:
     subject: str = ""
     body: str = ""
     attachment_paths: list[str] = field(default_factory=list)
+    # Scheduled work only: when the result is sent (always / on_findings /
+    # on_error). Rendered as a "Notify:" metadata line; the vault's Scheduler
+    # rule defines what the agent outputs for each value.
+    notify: str = ""
 
 
 def _sync_git() -> str:
@@ -85,6 +89,7 @@ def sync_and_build_prompt(msg: IncomingMessage) -> str:
         )
 
     subject_line = f"Subject: {msg.subject}\n" if msg.subject else ""
+    notify_line = f"Notify: {msg.notify}\n" if msg.notify else ""
     now = datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S %Z")
     git_status = _sync_git()
 
@@ -93,6 +98,7 @@ def sync_and_build_prompt(msg: IncomingMessage) -> str:
         f"Type: {msg.source_type}\n"
         f"Sender: {msg.sender}\n"
         f"{subject_line}"
+        f"{notify_line}"
         f"Context: Ingested via {msg.source_type.upper()}\n"
         f"Current Time: {now}\n"
         f"{git_status}\n"

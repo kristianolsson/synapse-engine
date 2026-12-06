@@ -511,7 +511,7 @@ class ReminderScheduler:
                 task, error=f"Failed to deliver message via {channel}.", title=subject_override
             )
 
-    def _handle_work_reminder(self, channel: str, task: str, is_missed: bool = False, seconds_late: float = 0, subject_override: str = None, quota_attempt: int = 0) -> None:
+    def _handle_work_reminder(self, channel: str, task: str, is_missed: bool = False, seconds_late: float = 0, subject_override: str = None, quota_attempt: int = 0, notify: str = "always") -> None:
         """Re-pipe a work reminder through the normal ingestion flow.
 
         Builds an IncomingMessage as if it came from the user, pipes it
@@ -524,7 +524,7 @@ class ReminderScheduler:
         with self._quota_lock:
             blocked_until = self._quota_blocked_until
         if blocked_until and datetime.now(LOCAL_TZ) < blocked_until:
-            self._defer_for_quota(channel, task, subject_override, scheduled_for, quota_attempt, error="")
+            self._defer_for_quota(channel, task, subject_override, scheduled_for, quota_attempt, notify=notify, error="")
             return
         # If significantly late, give the AI timing context so it can adjust
         # (e.g., a "check this weekend's F1 race" task firing mid-weekend)
@@ -557,8 +557,9 @@ class ReminderScheduler:
         incoming = IncomingMessage(
             source_type=source_type,
             sender=sender,
-            subject="Scheduled Work Task",
+            subject=f"Scheduled Work Task: {subject_override}" if subject_override else "Scheduled Work Task",
             body=actual_task,
+            notify=notify,
         )
 
         prompt = sync_and_build_prompt(incoming)
@@ -589,7 +590,7 @@ class ReminderScheduler:
                 result = pipe_to_provider(prompt, model="work", provider_name=alt_provider)
 
         if result.is_error and is_quota_error(result.output):
-            self._defer_for_quota(channel, task, subject_override, scheduled_for, quota_attempt, error=result.output)
+            self._defer_for_quota(channel, task, subject_override, scheduled_for, quota_attempt, notify=notify, error=result.output)
             return
 
         if result.is_error and auth_gate.is_auth_error(result.output):
@@ -867,7 +868,7 @@ class ReminderScheduler:
                 subject="[Synapse Alert] Failed to execute and log reminder"
             )
 
-    def _defer_for_quota(self, channel: str, task: str, subject_override: Optional[str], scheduled_for: datetime, attempt: int, error: str) -> None:
+    def _defer_for_quota(self, channel: str, task: str, subject_override: Optional[str], scheduled_for: datetime, attempt: int, error: str, notify: str = "always") -> None:
         """Re-run a work reminder after the provider's usage limit resets.
 
         The first task to hit the limit records the reset time and sends one
@@ -911,7 +912,7 @@ class ReminderScheduler:
                 self._handle_work_reminder(
                     channel, task, is_missed=seconds_late > MISSED_THRESHOLD_SECONDS,
                     seconds_late=seconds_late, subject_override=subject_override,
-                    quota_attempt=attempt + 1,
+                    quota_attempt=attempt + 1, notify=notify,
                 )
             except Exception as e:
                 logger.error("Deferred work reminder failed: %s", e, exc_info=True)
@@ -969,7 +970,10 @@ class ReminderScheduler:
             if reminder_type == "message":
                 self._handle_message_reminder(channel, task, is_missed=is_missed, subject_override=subject)
             elif reminder_type == "work":
-                self._handle_work_reminder(channel, task, is_missed=is_missed, seconds_late=seconds_late, subject_override=subject)
+                self._handle_work_reminder(
+                    channel, task, is_missed=is_missed, seconds_late=seconds_late,
+                    subject_override=subject, notify=reminder.get("notify", "always"),
+                )
             else:
                 logger.error("Unknown reminder type: %s", reminder_type)
         except Exception as e:

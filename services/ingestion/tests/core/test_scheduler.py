@@ -381,6 +381,22 @@ class TestWorkReminder:
     @patch.object(ReminderScheduler, "_deliver")
     @patch("services.ingestion.core.scheduler.pipe_to_provider")
     @patch("services.ingestion.core.scheduler.config")
+    def test_work_reminder_prompt_has_notify_and_subject(self, mock_config, mock_pipe, mock_deliver, scheduler):
+        mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
+        mock_config.REPLY_TO_ADDRESS = "user@example.com"
+        mock_config.ALLOWED_SENDERS = ["user@example.com"]
+        mock_pipe.return_value = MagicMock(is_error=False, requires_reply=False, output="")
+
+        scheduler._handle_work_reminder("email", "Scan inbox", subject_override="Synapse: Inbox Scan", notify="on_error")
+
+        prompt_arg = mock_pipe.call_args[0][0]
+        assert "Notify: on_error" in prompt_arg
+        assert "Subject: Scheduled Work Task: Synapse: Inbox Scan" in prompt_arg
+        mock_deliver.assert_not_called()
+
+    @patch.object(ReminderScheduler, "_deliver")
+    @patch("services.ingestion.core.scheduler.pipe_to_provider")
+    @patch("services.ingestion.core.scheduler.config")
     def test_work_reminder_telegram(self, mock_config, mock_pipe, mock_deliver, scheduler):
         mock_config.TELEGRAM_ALLOWED_USER_IDS = [12345]
         mock_config.REPLY_TO_ADDRESS = "user@example.com"
@@ -819,6 +835,20 @@ class TestQuotaHandling:
 
 class TestFireReminder:
     """Tests for _fire_reminder."""
+
+    @patch.object(ReminderScheduler, "_handle_work_reminder")
+    def test_fire_work_reminder_passes_notify(self, mock_handle, scheduler):
+        now = datetime.now(LOCAL_TZ)
+        reminder = {"id": "n1", "type": "work", "channel": "email", "task": "Scan", "recurring": "daily", "time": "07:00", "notify": "on_error"}
+        scheduler._fire_reminder(reminder, now)
+        assert mock_handle.call_args.kwargs["notify"] == "on_error"
+
+    @patch.object(ReminderScheduler, "_handle_work_reminder")
+    def test_fire_work_reminder_notify_defaults_always(self, mock_handle, scheduler):
+        now = datetime.now(LOCAL_TZ)
+        reminder = {"id": "n2", "type": "work", "channel": "email", "task": "Scan", "recurring": "daily", "time": "07:00"}
+        scheduler._fire_reminder(reminder, now)
+        assert mock_handle.call_args.kwargs["notify"] == "always"
 
     @patch.object(ReminderScheduler, "_handle_message_reminder")
     def test_fire_message_reminder(self, mock_handle, scheduler):

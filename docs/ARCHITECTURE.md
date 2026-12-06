@@ -16,8 +16,8 @@ result = pipe_to_provider(prompt, session_id=..., extra_env=...)
 
 `sync_and_build_prompt()` (`core/pipe.py`) runs a pre-flight `git pull
 --rebase` against the vault, then wraps the raw message in a standardized
-YAML metadata block (`Type`, `Sender`, `Context`, `Current Time`) that
-includes the git sync result. It's named for both things it does — the git
+YAML metadata block (`Type`, `Sender`, `Context`, `Current Time`, plus
+`Notify` for scheduled work reminders) that includes the git sync result. It's named for both things it does — the git
 status text is embedded in the returned prompt, not a side channel you can
 ignore. `pipe_to_provider()` resolves
 the configured provider via `providers.get_provider()`, invokes its
@@ -219,6 +219,15 @@ reply_text = append_stats_telegram(reply_text, result.stats, session)
 ```
 
 ### Scheduled-task delivery and failure handling
+
+**Notify modes.** A work reminder's optional `notify` field (`reminder
+add/edit --notify`) is passed to the agent as a `Notify:` metadata line:
+`always` (default, field omitted), `on_findings`, or `on_error`. The vault's
+Scheduler rule maps each mode to the agent's output — the full result, or
+the bare `SYNAPSE_OK` code word, which the provider turns into
+`requires_reply=False` so the scheduler sends nothing — and has the agent
+log quiet runs to the daily note's `## Scheduled Runs` section. Keeping this
+in a field means task text describes only the work, not output plumbing.
 
 `core/scheduler.py` tries hard not to lose a scheduled result or pay for a
 run twice:

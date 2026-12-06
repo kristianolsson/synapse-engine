@@ -21,7 +21,7 @@ routing them to the configured AI provider for autonomous processing of the
 ## How It Works
 
 1. **Listen** — Monitors incoming messages via IMAP IDLE (Email) and long-polling (Telegram), plus a built-in scheduler that fires recurring and one-shot reminders.
-2. **Standardize** — Wraps content in a YAML metadata block (`Type`, `Sender`, `Context`, `Current Time`, and Vault git-sync status).
+2. **Standardize** — Wraps content in a YAML metadata block (`Type`, `Sender`, `Context`, `Current Time`, `Notify` for scheduled work, and Vault git-sync status).
 3. **Dispatch** — Sends the formatted prompt to the configured AI provider.
 4. **Respond**
    - **Email:** Silent on success. Replies only on error or clarification.
@@ -98,7 +98,7 @@ The service is organized into the following layers under `services/ingestion/`:
 | **Providers** | `providers/` | Pluggable AI backends via `AIProvider` ABC + factory (`claude`, `agy`, `gemini` (deprecated), `echo`) |
 | **Tools** | `tools/calendar_cli.py` | Google Calendar CLI (list, create events) |
 | _(injected onto the_ | `tools/gmail_cli.py` | Gmail CLI (inbox, labels, drafts) |
-| _agent's `PATH`_ | `tools/reminder_cli.py` | Reminder CRUD backing the scheduler |
+| _agent's `PATH`_ | `tools/reminder_cli.py` | Reminder CRUD backing the scheduler (incl. `--notify always\|on_findings\|on_error` for quiet work reminders) |
 | _via `bin/`)_ | `tools/etrade_cli.py` + `tools/stocks/` | E\*TRADE quotes, options, and positions (web login in a plain Chrome over CDP — `tools/chrome/` — with a trusted-device profile; falls back to a manual PIN-auth flow over Telegram/email when E\*TRADE asks for SMS or rejects the login — see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)) |
 | | `tools/options_bot_cli.py` | Weekday options-opportunity scan → HTML report |
 | | `tools/amazon_fresh_cli.py` + `tools/amazon_fresh/` | Amazon Fresh grocery browsing (Playwright) |

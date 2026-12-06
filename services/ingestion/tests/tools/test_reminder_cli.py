@@ -339,3 +339,54 @@ class TestFileIO:
         path = tmp_path / "reminders.json"
         _write_reminders(path, [{"id": "test"}])
         assert not (tmp_path / "reminders.json.tmp").exists()
+
+
+# ── Notify ───────────────────────────────────────────────────────────
+
+
+class TestNotify:
+    def _add(self, path, **kw):
+        base = dict(type="work", task="Scan", time="07:00", recurring="daily", day="",
+                    channel="email", subject="", source="", notify="always")
+        base.update(kw)
+        return cmd_add(_MockArgs(**base), path)
+
+    def test_add_default_omits_field(self, tmp_reminders):
+        self._add(tmp_reminders)
+        assert "notify" not in _read_reminders(tmp_reminders)[0]
+
+    def test_add_on_error_stored(self, tmp_reminders):
+        out = self._add(tmp_reminders, notify="on_error")
+        assert _read_reminders(tmp_reminders)[0]["notify"] == "on_error"
+        assert "Notify: on_error" in out
+
+    def test_add_invalid_value(self, tmp_reminders):
+        with pytest.raises(ValueError, match="--notify must be one of"):
+            self._add(tmp_reminders, notify="never")
+
+    def test_add_message_type_rejects_quiet(self, tmp_reminders):
+        with pytest.raises(ValueError, match="only applies to work"):
+            self._add(tmp_reminders, type="message", notify="on_error")
+
+    def _edit_args(self, **kw):
+        base = dict(id="TEST-ID-1", type="", task="", time="", recurring="", day="",
+                    channel="", subject=None, source=None, notify="")
+        base.update(kw)
+        return _MockArgs(**base)
+
+    def test_edit_set_and_clear(self, sample_reminders):
+        cmd_edit(self._edit_args(notify="on_findings"), sample_reminders)
+        assert _read_reminders(sample_reminders)[0]["notify"] == "on_findings"
+        cmd_edit(self._edit_args(task="New"), sample_reminders)
+        assert _read_reminders(sample_reminders)[0]["notify"] == "on_findings"
+        cmd_edit(self._edit_args(notify="always"), sample_reminders)
+        assert "notify" not in _read_reminders(sample_reminders)[0]
+
+    def test_edit_to_message_type_with_quiet_notify_rejected(self, sample_reminders):
+        cmd_edit(self._edit_args(notify="on_error"), sample_reminders)
+        with pytest.raises(ValueError, match="only applies to work"):
+            cmd_edit(self._edit_args(type="message"), sample_reminders)
+
+    def test_list_shows_notify(self, sample_reminders):
+        cmd_edit(self._edit_args(notify="on_error"), sample_reminders)
+        assert "Notify: on_error" in cmd_list(_MockArgs(json=False), sample_reminders)

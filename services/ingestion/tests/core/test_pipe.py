@@ -30,6 +30,12 @@ class TestBuildPrompt:
         assert "Attachments: none" in prompt
         assert "Milk, eggs, bread" in prompt
 
+    def test_notify_line_only_when_set(self):
+        msg = IncomingMessage(source_type="scheduled_work", sender="x", body="t", notify="on_error")
+        assert "Notify: on_error" in sync_and_build_prompt(msg)
+        msg = IncomingMessage(source_type="email", sender="x", body="t")
+        assert "Notify:" not in sync_and_build_prompt(msg)
+
     def test_with_attachments(self):
         msg = IncomingMessage(
             source_type="email",

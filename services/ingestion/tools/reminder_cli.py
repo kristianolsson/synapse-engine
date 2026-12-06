@@ -39,6 +39,17 @@ DEFAULT_REMINDERS_PATH = Path(syn_config.REMINDERS_JSON_PATH)
 VALID_RECURRING = {"none", "hourly", "daily", "weekly", "weekdays", "monthly"}
 VALID_TYPES = {"message", "work"}
 VALID_CHANNELS = {"telegram", "email"}
+# When a work reminder's result is sent: always (default), on_findings (only
+# if there's something to report), on_error (only if a step failed). Quiet
+# runs are logged to the daily note by the agent per the vault's Scheduler rule.
+VALID_NOTIFY = {"always", "on_findings", "on_error"}
+
+
+def _validate_notify(notify: str, reminder_type: str) -> None:
+    if notify not in VALID_NOTIFY:
+        raise ValueError(f"--notify must be one of: {', '.join(sorted(VALID_NOTIFY))}. Got: '{notify}'")
+    if notify != "always" and reminder_type != "work":
+        raise ValueError("--notify only applies to work reminders (message reminders are always sent).")
 WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
 
 
@@ -184,6 +195,8 @@ def cmd_add(args, reminders_path: Path) -> str:
         raise ValueError(f"--recurring must be one of: {', '.join(sorted(VALID_RECURRING))}. Got: '{args.recurring}'")
 
     _validate_time_format(args.time, args.recurring)
+    notify = getattr(args, "notify", None) or "always"
+    _validate_notify(notify, args.type)
 
     if args.recurring in ("weekly", "monthly"):
         if not args.day:
@@ -209,6 +222,8 @@ def cmd_add(args, reminders_path: Path) -> str:
         reminder["subject"] = args.subject
     if args.source:
         reminder["source"] = args.source
+    if notify != "always":
+        reminder["notify"] = notify
 
     def _do_add(data):
         data.append(reminder)
@@ -220,6 +235,7 @@ def cmd_add(args, reminders_path: Path) -> str:
     out.write(f"Reminder created: {reminder['id']}\n")
     out.write(f"  Type: {reminder['type']}\n")
     out.write(f"  Channel: {reminder['channel']}\n")
+    out.write(f"  Notify: {reminder.get('notify', 'always')}\n")
     if "subject" in reminder:
         out.write(f"  Subject: {reminder['subject']}\n")
     out.write(f"  Task: {reminder['task']}\n")
@@ -275,6 +291,12 @@ def cmd_edit(args, reminders_path: Path) -> str:
                 target["source"] = args.source
             else:
                 target.pop("source", None)
+        notify = getattr(args, "notify", None) or target.get("notify", "always")
+        _validate_notify(notify, target["type"])
+        if notify == "always":
+            target.pop("notify", None)
+        else:
+            target["notify"] = notify
 
         edited_target.update(target)
         return data, None
@@ -285,6 +307,7 @@ def cmd_edit(args, reminders_path: Path) -> str:
     out.write(f"Reminder updated: {edited_target['id']}\n")
     out.write(f"  Type: {edited_target['type']}\n")
     out.write(f"  Channel: {edited_target['channel']}\n")
+    out.write(f"  Notify: {edited_target.get('notify', 'always')}\n")
     if "subject" in edited_target:
         out.write(f"  Subject: {edited_target['subject']}\n")
     out.write(f"  Task: {edited_target['task']}\n")
@@ -328,7 +351,8 @@ def cmd_list(args, reminders_path: Path) -> str:
 
         out.write(f"  {icon} [{r['recurring']}] {time_display} — {r['task'][:80]}\n")
         subject_display = f" | Subject: {r['subject']}" if "subject" in r else ""
-        out.write(f"    ID: {r['id']} | Type: {r['type']} | Channel: {r['channel']}{subject_display}\n")
+        notify_display = f" | Notify: {r['notify']}" if "notify" in r else ""
+        out.write(f"    ID: {r['id']} | Type: {r['type']} | Channel: {r['channel']}{subject_display}{notify_display}\n")
 
     return out.getvalue()
 
@@ -361,6 +385,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                        help="Delivery channel: telegram or email (default: telegram)")
     p_add.add_argument("--subject", default="",
                        help="Optional subject/title. For email: used as the subject line. For telegram: rendered as a bold header. Supports {date} merge field (replaced with YYYY-MM-DD at send time).")
+    p_add.add_argument("--notify", default="always", help="When a work reminder's result is sent: always (default), on_findings (only when there is something to report), on_error (only when a step failed). Quiet runs are logged to the daily note instead.")
     p_add.add_argument("--source", default="",
                        help="Optional vault source reference (e.g., daily/2026-04-12)")
 
@@ -374,6 +399,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     p_edit.add_argument("--day", default="", help="New day context")
     p_edit.add_argument("--channel", default="", help="New channel: telegram or email")
     p_edit.add_argument("--subject", default=None, help="New subject/title; supports {date} merge field. Pass empty string to clear.")
+    p_edit.add_argument("--notify", default="", help="New notify mode: always, on_findings or on_error.")
     p_edit.add_argument("--source", default=None, help="New source reference (empty string to clear)")
 
     # remove
