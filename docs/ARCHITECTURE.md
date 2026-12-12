@@ -84,6 +84,12 @@ calendar/SmartThings token and credentials paths), `Edit` on the engine tree,
 (`<vault>/.claude/settings*.json`, `~/.claude.json`). `~/.claude/projects` is
 deliberately readable.
 
+claude.ai account connectors (Gmail, Drive, Docs and any others attached to
+the logged-in account) are disabled in every mode: `generate_response()` sets
+`ENABLE_CLAUDEAI_MCP_SERVERS=false` in the subprocess environment (via
+`setdefault`, so an explicit `.env` value wins). The agent uses the vault's
+own CLIs (`gmail`, `calendar`, ...) instead, per vault `CLAUDE.md` Mandate 11.
+
 Denials go into `stats["permission_denials"]`, are logged at WARNING, and
 become an always-on reply footer through `utils/stats_formatter.py`
 (`format_denials_footer`). Silent runs only log them.

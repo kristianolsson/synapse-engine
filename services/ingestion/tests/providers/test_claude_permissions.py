@@ -222,3 +222,24 @@ def test_agent_settings_json_denies_vault_settings(monkeypatch):
     monkeypatch.setattr(real_config, "VAULT_PATH", "/v")
     deny = json.loads(agent_settings_json())["permissions"]["deny"]
     assert "Edit(//v/.claude/settings*.json)" in deny
+
+
+def _run_and_capture_env(mock_config, **kwargs):
+    with patch("subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0, stdout=_ok_stdout(), stderr="")
+        ClaudeProvider().generate_response("p", **kwargs)
+        return run.call_args_list[0].kwargs["env"]
+
+
+@pytest.mark.parametrize("mode", ["auto", "bypass"])
+def test_claudeai_connectors_disabled(mock_config, monkeypatch, mode):
+    monkeypatch.delenv("ENABLE_CLAUDEAI_MCP_SERVERS", raising=False)
+    mock_config.CLAUDE_PERMISSION_MODE = mode
+    env = _run_and_capture_env(mock_config)
+    assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
+
+
+def test_claudeai_connectors_env_override_wins(mock_config, monkeypatch):
+    monkeypatch.setenv("ENABLE_CLAUDEAI_MCP_SERVERS", "true")
+    env = _run_and_capture_env(mock_config)
+    assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "true"

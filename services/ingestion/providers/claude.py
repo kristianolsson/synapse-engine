@@ -68,6 +68,11 @@ class ClaudeProvider(AIProvider):
             env["PATH"] = custom_bin + ":" + claude_dir + ":" + env.get("PATH", "")
         else:
             env["PATH"] = custom_bin + ":" + env.get("PATH", "")
+        # Disable claude.ai account connectors (Gmail, Drive, Docs, ...). The
+        # agent must use the vault's own CLIs (gmail, calendar, ...) instead.
+        # Must be in the process env; settings.json `env` reportedly ignores it.
+        # setdefault so a .env entry can still opt back in.
+        env.setdefault("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
         if extra_env:
             env.update(extra_env)
 
